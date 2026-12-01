@@ -2,14 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 
 const unauth = () => window.dispatchEvent(new Event('unauth'));
 const api = async (p, o = {}) => {
-  const r = await fetch('/api' + p, { headers: { 'Content-Type': 'application/json' }, ...o, body: o.body ? JSON.stringify(o.body) : undefined });
+  const r = await fetch(process.env.VITE_API_URL + '/api' + p, { headers: { 'Content-Type': 'application/json' }, ...o, body: o.body ? JSON.stringify(o.body) : undefined });
   const j = await r.json();
   if (r.status === 401) unauth();
   if (!r.ok) throw new Error(j.error || 'Request failed');
   return j;
 };
 const upload = async (p, file) => {  // CSV, XLS and XLSX are sent as-is; the server reads all three
-  const r = await fetch('/api' + p, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+  const r = await fetch(process.env.VITE_API_URL + '/api' + p, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
   const j = await r.json();
   if (r.status === 401) unauth();
   if (!r.ok) throw new Error(j.error || 'Upload failed');
