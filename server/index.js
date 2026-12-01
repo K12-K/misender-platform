@@ -8,7 +8,16 @@ import { all, one, run, insert } from './db.js';
 import * as S from './services.js';
 import { readSheet, importLeads } from './sheet.js';
 const app = express();
-app.use(cors(), express.json());
+// app.use(cors(), express.json());
+app.use(cors({
+  origin: [
+    'http://localhost:5173',
+    'https://misender-web.vercel.app',
+    'https://misender.getmisecode.site'
+  ],
+  credentials: true
+}));
+app.use(express.json());
 const raw = express.raw({ type: () => true, limit: '25mb' });
 const h = f => (q, s) => Promise.resolve().then(() => f(q, s)).catch(e => s.status(500).json({ error: e.message }));
 const camp = id => one('SELECT * FROM campaigns WHERE id=?', id);
@@ -25,7 +34,15 @@ async function session(q) {
   try { if (!t || +exp < Date.now() || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(sign(id + '.' + exp)))) return null; } catch { return null; }
   return (await one('SELECT id,name FROM users WHERE id=?', id)) || null;
 }
-const signIn = (s, id) => { const exp = Date.now() + WEEK; s.setHeader('Set-Cookie', `${COOKIE}=${id}.${exp}.${sign(id + '.' + exp)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${WEEK / 1000}`); };
+// const signIn = (s, id) => { const exp = Date.now() + WEEK; s.setHeader('Set-Cookie', `${COOKIE}=${id}.${exp}.${sign(id + '.' + exp)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${WEEK / 1000}`); };
+const signIn = (s, id) => {
+  const exp = Date.now() + WEEK;
+
+  s.setHeader(
+    'Set-Cookie',
+    `${COOKIE}=${id}.${exp}.${sign(id + '.' + exp)}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=${WEEK / 1000}`
+  );
+};
 if (process.env.ADMIN_USER && process.env.ADMIN_PASS) {  // optional: create or reset the login from .env
   await run('INSERT INTO users(name,pass) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET pass=excluded.pass', process.env.ADMIN_USER, hashPw(process.env.ADMIN_PASS));
 }
@@ -46,7 +63,14 @@ app.post('/api/auth/login', h(async (q, s) => {
   if (!u || !checkPw(String(q.body.password || ''), u.pass)) { fails.set(q.ip, { n: f.n + 1, t: Date.now() }); return s.status(401).json({ error: 'Incorrect user ID or password.' }); }
   fails.delete(q.ip); signIn(s, u.id); s.json({ ok: 1 });
 }));
-app.post('/api/auth/logout', (q, s) => { s.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`); s.json({ ok: 1 }); });
+// app.post('/api/auth/logout', (q, s) => { s.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`); s.json({ ok: 1 }); });
+app.post('/api/auth/logout', (q, s) => {
+  s.setHeader(
+    'Set-Cookie',
+    `${COOKIE}=; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=0`
+  );
+  s.json({ ok: 1 });
+});
 app.use('/api', (q, s, next) => session(q).then(u => u ? next() : s.status(401).json({ error: 'Please sign in.' })).catch(next));
 
 async function summary(c) {

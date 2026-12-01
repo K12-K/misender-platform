@@ -3,14 +3,14 @@ import { useEffect, useRef, useState } from 'react';
 const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 const unauth = () => window.dispatchEvent(new Event('unauth'));
 const api = async (p, o = {}) => {
-  const r = await fetch(API_BASE_URL + '/api' + p, { headers: { 'Content-Type': 'application/json' }, ...o, body: o.body ? JSON.stringify(o.body) : undefined });
+  const r = await fetch(API_BASE_URL + '/api' + p, { credentials: 'include', headers: { 'Content-Type': 'application/json' }, ...o, body: o.body ? JSON.stringify(o.body) : undefined });
   const j = await r.json();
   if (r.status === 401) unauth();
   if (!r.ok) throw new Error(j.error || 'Request failed');
   return j;
 };
 const upload = async (p, file) => {  // CSV, XLS and XLSX are sent as-is; the server reads all three
-  const r = await fetch(API_BASE_URL + '/api' + p, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+  const r = await fetch(API_BASE_URL + '/api' + p, { credentials: 'include', method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
   const j = await r.json();
   if (r.status === 401) unauth();
   if (!r.ok) throw new Error(j.error || 'Upload failed');
@@ -329,7 +329,7 @@ const SUB = { Campaigns: 'Create, schedule and track your email campaigns.', Pip
 export default function App() {
   const [me, setMe] = useState(null);
   const [tab, setTab] = useState('Campaigns');
-  const loadMe = () => fetch(API_BASE_URL + '/api/auth/me').then(r => r.json()).then(setMe).catch(() => setMe({ user: null, setup: false }));
+  const loadMe = () => fetch(API_BASE_URL + '/api/auth/me', { credentials: 'include' }).then(r => r.json()).then(setMe).catch(() => setMe({ user: null, setup: false }));
   useEffect(() => { loadMe(); const f = () => setMe(m => m && { ...m, user: null }); window.addEventListener('unauth', f); return () => window.removeEventListener('unauth', f); }, []);
   if (!me) return <p className="empty">Loading…</p>;
   if (!me.user) return <Login setup={me.setup} done={loadMe} />;
