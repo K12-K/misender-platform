@@ -47,7 +47,15 @@ if (process.env.ADMIN_USER && process.env.ADMIN_PASS) {  // optional: create or 
   await run('INSERT INTO users(name,pass) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET pass=excluded.pass', process.env.ADMIN_USER, hashPw(process.env.ADMIN_PASS));
 }
 const fails = new Map();
-app.get('/api/auth/me', h(async (q, s) => s.json({ user: (await session(q))?.name || null, setup: !(await one('SELECT COUNT(*) c FROM users')).c })));
+app.get('/api/auth/me', h(async (q, s) => {
+  s.set({
+    'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+    'Pragma': 'no-cache',
+    'Expires': '0'
+  });
+
+s.json({ user: (await session(q))?.name || null, setup: !(await one('SELECT COUNT(*) c FROM users')).c })
+}))
 app.post('/api/auth/setup', h(async (q, s) => {
   const { user = '', password = '' } = q.body;
   if ((await one('SELECT COUNT(*) c FROM users')).c) return s.status(403).json({ error: 'A login already exists. Sign in instead.' });

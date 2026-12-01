@@ -329,7 +329,13 @@ const SUB = { Campaigns: 'Create, schedule and track your email campaigns.', Pip
 export default function App() {
   const [me, setMe] = useState(null);
   const [tab, setTab] = useState('Campaigns');
-  const loadMe = () => fetch(API_BASE_URL + '/api/auth/me', { credentials: 'include' }).then(r => r.json()).then(setMe).catch(() => setMe({ user: null, setup: false }));
+  const loadMe = () => fetch(API_BASE_URL + '/api/auth/me', {
+    credentials: 'include',
+    cache: 'no-store',
+    headers: {
+      'Cache-Control': 'no-cache'
+    }
+  }).then(r => r.json()).then(setMe).catch(() => setMe({ user: null, setup: false }));
   useEffect(() => { loadMe(); const f = () => setMe(m => m && { ...m, user: null }); window.addEventListener('unauth', f); return () => window.removeEventListener('unauth', f); }, []);
   if (!me) return <p className="empty">Loading…</p>;
   if (!me.user) return <Login setup={me.setup} done={loadMe} />;
