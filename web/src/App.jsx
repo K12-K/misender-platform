@@ -229,7 +229,7 @@ function Detail({ id }) {
         <button onClick={() => run(async () => { await api(`/campaigns/${id}/send`, { method: 'POST', body: { account_id: pick || null } }); return 'Sending started. Emails go out one at a time with a short gap.'; })}>Send now</button>
         <button className="ghost" onClick={() => api(`/campaigns/${id}`, { method: 'PATCH', body: { active: !c.active } }).then(load)}>{c.active ? 'Pause' : 'Resume'}</button>
         <button className="ghost" onClick={() => setModal(true)}>Rerun</button>
-        <a className="btn ghost" href={`/api/campaigns/${id}/download`}>Download leads</a>
+        <a className="btn ghost" href={`${API_BASE_URL}/api/campaigns/${id}/download`}>Download leads</a>
         <label className="btn ghost">Add leads<input type="file" hidden accept=".xlsx,.xls,.csv" onChange={e => add(e.target.files[0])} /></label>
       </div>
     </div>
@@ -329,7 +329,7 @@ const SUB = { Campaigns: 'Create, schedule and track your email campaigns.', Pip
 export default function App() {
   const [me, setMe] = useState(null);
   const [tab, setTab] = useState('Campaigns');
-  const loadMe = () => fetch('/api/auth/me').then(r => r.json()).then(setMe).catch(() => setMe({ user: null, setup: false }));
+  const loadMe = () => fetch(API_BASE_URL + '/api/auth/me').then(r => r.json()).then(setMe).catch(() => setMe({ user: null, setup: false }));
   useEffect(() => { loadMe(); const f = () => setMe(m => m && { ...m, user: null }); window.addEventListener('unauth', f); return () => window.removeEventListener('unauth', f); }, []);
   if (!me) return <p className="empty">Loading…</p>;
   if (!me.user) return <Login setup={me.setup} done={loadMe} />;
