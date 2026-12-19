@@ -22,7 +22,7 @@ const LABEL = { ready: 'Queued', contacted: 'In sequence', replied: 'Replied', d
 const stepName = i => i ? `Follow-up ${i}` : 'First email';
 
 const ICON = { Campaigns: 'M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z', Pipeline: 'M3 4h18l-7 8v6l-4 2v-8L3 4z', Mailboxes: 'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM3 7l9 6 9-6',
-  Inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-6z', out: 'M9 21H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h4M16 17l5-5-5-5M21 12H9', back: 'M19 12H5M12 19l-7-7 7-7' };
+  'Warm-up': 'M12 2c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-4-1-6 1-9z', Inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-6z', out: 'M9 21H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h4M16 17l5-5-5-5M21 12H9', back: 'M19 12H5M12 19l-7-7 7-7' };
 const Icon = ({ n, s = 18 }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICON[n]} /></svg>;
 const Brand = () => <div className="brand"><span className="logo"><Icon n="Campaigns" /></span><div><b>Misender</b><small>Outreach on autopilot</small></div></div>;
 
@@ -40,7 +40,7 @@ function Login({ setup, done }) {
     <div className="auth-art">
       <Brand />
       <h1>Cold email that follows up for you.</h1>
-      <ul><li>Upload a lead sheet, verify every address before sending</li><li>Spread sending across up to 10 inboxes</li><li>Follow-ups stop on their own when a lead replies</li></ul>
+      <ul><li>Upload a lead sheet and start sending in minutes</li><li>Spread sending across up to 10 inboxes</li><li>Follow-ups stop on their own when a lead replies</li></ul>
     </div>
     <form className="auth-card" onSubmit={go}>
       <div className="auth-mobile-brand"><Brand /></div>
@@ -85,8 +85,8 @@ function Pipeline() {
 }
 
 function Report({ r }) {
-  return <div className="note"><b>Imported {r.total} rows.</b> {r.ready} ready to send, {r.invalid} with an invalid or missing email or field, {r.noEmail} with no email
-    {r.alreadySent ? `, ${r.alreadySent} already marked sent in the file` : ''}{r.phoneWarnings ? `, ${r.phoneWarnings} with a phone number to check` : ''}.
+  return <div className="note"><b>Imported {r.total} rows.</b> {r.ready} ready to send, {r.invalid} with an invalid email format or a duplicate, {r.noEmail} with no email
+    {r.alreadySent ? `, ${r.alreadySent} already marked sent in the file` : ''}.
     {r.newFields.length > 0 && <div className="muted">Extra columns found, usable as {'{{Column Name}}'}: {r.newFields.join(', ')}</div>}
     {r.skipped.length > 0 && <div className="muted">Skipped: {r.skipped.join('; ')}</div>}</div>;
 }
@@ -106,14 +106,11 @@ function NewCampaign({ done }) {
   const [startAt, setStartAt] = useState('');
   const [win, setWin] = useState([9, 18]);
   const [msg, setMsg] = useState('');
-  const [sig, setSig] = useState('');
-  const [saved, setSaved] = useState([]);
   const [gaps, setGaps] = useState([20, '', '']);
   const [rep, setRep] = useState(null);
   const [busy, setBusy] = useState(false);
   const focus = useRef({ i: 0, key: 'body' });
-  const loadSaved = () => api('/signatures').then(setSaved);
-  useEffect(() => { api('/accounts').then(setBoxes); loadSaved(); }, []);
+  useEffect(() => { api('/accounts').then(setBoxes); }, []);
   const choose = async f => {
     setFile(f); setMsg(''); if (!f) return;
     try {
@@ -132,7 +129,7 @@ function NewCampaign({ done }) {
     if (later && !startAt) return setMsg('Pick the start date and time, or choose Start now.');
     setBusy(true);
     try {
-      const { id } = await api('/campaigns', { method: 'POST', body: { name, steps, account_ids: use, start_at: later ? new Date(startAt).toISOString() : null, send_from: win[0], send_to: win[1], signature: sig, delays: gaps.map(Number).filter(x => x > 0) } });
+      const { id } = await api('/campaigns', { method: 'POST', body: { name, steps, account_ids: use, start_at: later ? new Date(startAt).toISOString() : null, send_from: win[0], send_to: win[1], delays: gaps.map(Number).filter(x => x > 0) } });
       setRep(await upload(`/campaigns/${id}/upload`, file)); setMsg('Campaign created.');
     } catch (e) { setMsg(e.message); }
     setBusy(false);
@@ -159,16 +156,9 @@ function NewCampaign({ done }) {
       </div>
     </section>
     <section className="panel"><h3>Sending</h3>
-      <div className="field"><span>Send from <em>pick several to split sending between them</em></span>
+      <div className="field"><span>Send from <em>pick several to split sending between them. Each mailbox adds its own signature.</em></span>
         {boxes.length === 0 && <p className="muted">No mailboxes yet. Add one under Mailboxes.</p>}
         {boxes.map(b => <label className="chk" key={b.id}><input type="checkbox" checked={use.includes(b.id)} onChange={e => setUse(e.target.checked ? [...use, b.id] : use.filter(x => x !== b.id))} />{b.email}</label>)}</div>
-      <label className="field"><span>Signature <em>added under every email; leave empty for none</em></span>
-        <textarea rows={4} placeholder={'Regards,\nYour name\nMisecode.com'} value={sig} onChange={e => setSig(e.target.value)} /></label>
-      <p className="muted small">Gmail’s own signature is not added to emails sent from here, so use this box. HTML such as {'<b>'} works.</p>
-      {saved.length > 0 && <div className="field"><span>Saved signatures</span>{saved.map(x => <div className="line" key={x.id}>
-        <div className="muted">{x.body.replace(/<[^>]+>/g, ' ').slice(0, 90)}</div>
-        <div className="row"><button className="ghost sm" onClick={() => setSig(x.body)}>Use</button>
-          <button className="ghost sm" onClick={() => api('/signatures/' + x.id, { method: 'DELETE' }).then(loadSaved)}>Delete</button></div></div>)}</div>}
       <div className="field"><span>Gap between emails <em>seconds; fill 1 to 3 values and one is picked at random each time</em></span>
         <div className="row">{gaps.map((g, i) => <input key={i} type="number" min="1" max="600" placeholder="sec" value={g} onChange={e => setGaps(gaps.map((x, j) => j === i ? e.target.value : x))} />)}</div></div>
       <div className="field"><span>When to start</span>
@@ -276,10 +266,42 @@ function Campaigns() {
 }
 
 const EMPTY = { email: '', pass: '', smtp_host: 'smtp.gmail.com', smtp_port: 465, imap_host: 'imap.gmail.com', daily_limit: 30 };
+const bounceInfo = b => {
+  if (!b.sent_total) return { text: 'No campaign emails sent yet.', cls: '' };
+  const r = 100 * b.bounced / b.sent_total;
+  return { text: `${r.toFixed(1)}% (${b.bounced} of ${b.sent_total} emailed leads bounced)${b.sent_total < 20 ? '. Rough until 20 emails are sent.' : ''}`, grade: r < 2 ? 'Good' : r < 5 ? 'Fair' : 'Poor', cls: r < 2 ? 'running' : r < 5 ? 'paused' : 'bounced' };
+};
+
+function SignatureEditor({ b, onSaved }) {
+  const [html, setHtml] = useState(b.signature || '');
+  const [msg, setMsg] = useState('');
+  const addImage = async f => {
+    if (!f) return;
+    if (f.size > 1048576) return setMsg('The image must be under 1 MB.');
+    try {
+      const r = await fetch(`/api/accounts/${b.id}/images`, { method: 'POST', headers: { 'Content-Type': f.type }, body: f });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error);
+      setHtml(h => (h ? h + '\n' : '') + `<img src="cid:sig-${j.token}" alt="" style="max-width:240px;height:auto">`);
+      setMsg('Image added. Press Save signature to keep it.');
+    } catch (e) { setMsg(e.message); }
+  };
+  const save = async () => { try { await api(`/accounts/${b.id}`, { method: 'PATCH', body: { signature: html } }); setMsg('Signature saved. It is added to every email sent from this mailbox.'); onSaved(); } catch (e) { setMsg(e.message); } };
+  return <div className="sig">
+    {msg && <p className="note">{msg}</p>}
+    <p className="muted small">Added under every email from this mailbox, in campaigns and warm-up. Leave empty for none. HTML such as {'<b>'} and {'<br>'} works, and images are sent inside the email.</p>
+    <textarea rows={6} placeholder={'Regards,\nYour name\nMisecode.com'} value={html} onChange={e => setHtml(e.target.value)} />
+    <div className="row"><label className="btn ghost">Add image<input type="file" hidden accept="image/png,image/jpeg,image/gif,image/webp" onChange={e => { addImage(e.target.files[0]); e.target.value = ''; }} /></label>
+      <button onClick={save}>Save signature</button></div>
+    {html.trim() && <><p className="muted small">Preview</p><Mail html={html.replace(/\n/g, '<br>').replace(/cid:sig-([a-f0-9]+)/g, '/api/img/$1')} /></>}
+  </div>;
+}
+
 function Mailboxes() {
   const [rows, setRows] = useState([]);
   const [f, setF] = useState(EMPTY);
   const [msg, setMsg] = useState('');
+  const [open, setOpen] = useState(null);
   const load = () => api('/accounts').then(setRows);
   useEffect(() => { load(); }, []);
   const set = k => e => setF({ ...f, [k]: e.target.value });
@@ -288,12 +310,17 @@ function Mailboxes() {
   return (<>
     {msg && <p className="note">{msg}</p>}
     <p className="muted">{rows.length} of 10 mailboxes added</p>
-    {rows.map(b => <div className="card" key={b.id}>
-      <div><b>{b.email}</b><div className="muted">{b.sent_today} of {b.daily_limit} sent today, {b.bounced} bounced{b.active ? '' : ', paused'}</div></div>
-      <div className="row wrap"><button onClick={() => test(b)}>Test</button>
-        <button className="ghost" onClick={() => api('/accounts/' + b.id, { method: 'PATCH', body: { active: !b.active } }).then(load)}>{b.active ? 'Pause' : 'Resume'}</button>
-        <button className="ghost" onClick={() => confirm('Remove ' + b.email + '?') && api('/accounts/' + b.id, { method: 'DELETE' }).then(load)}>Remove</button></div>
-    </div>)}
+    {rows.map(b => { const bi = bounceInfo(b); return <div className="card col" key={b.id}>
+      <div className="row between">
+        <div><b>{b.email}</b><div className="muted">{b.sent_today} of {b.daily_limit} sent today{b.active ? '' : ', paused'}{b.signature ? ', signature set' : ''}</div>
+          <div><span className={'badge ' + bi.cls}>Bounce rate{bi.grade ? ': ' + bi.grade : ''}</span> <span className="muted">{bi.text}</span></div></div>
+        <div className="row wrap"><button onClick={() => test(b)}>Test</button>
+          <button className="ghost" onClick={() => setOpen(open === b.id ? null : b.id)}>Signature</button>
+          <button className="ghost" onClick={() => api('/accounts/' + b.id, { method: 'PATCH', body: { active: !b.active } }).then(load)}>{b.active ? 'Pause' : 'Resume'}</button>
+          <button className="ghost" onClick={() => confirm('Remove ' + b.email + '?') && api('/accounts/' + b.id, { method: 'DELETE' }).then(load)}>Remove</button></div>
+      </div>
+      {open === b.id && <SignatureEditor b={b} onSaved={load} />}
+    </div>; })}
     {rows.length < 10 && <section className="panel"><h3>Add a mailbox</h3>
       <label className="field"><span>Email address</span><input value={f.email} onChange={set('email')} /></label>
       <label className="field"><span>App password <em>not your normal password</em></span><input type="password" value={f.pass} onChange={set('pass')} /></label>
@@ -302,6 +329,42 @@ function Mailboxes() {
         <label className="field"><span>IMAP host</span><input value={f.imap_host} onChange={set('imap_host')} /></label></div>
       <label className="field"><span>Emails per day from this mailbox</span><input type="number" min="1" value={f.daily_limit} onChange={set('daily_limit')} /></label>
       <button onClick={add}>Add mailbox</button></section>}
+  </>);
+}
+
+function Warmup() {
+  const [d, setD] = useState(null);
+  const [add, setAdd] = useState('');
+  const [msg, setMsg] = useState('');
+  const load = () => api('/warmup').then(setD);
+  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, []);
+  if (!d) return <p className="empty">Loading…</p>;
+  const act = async fn => { setMsg(''); try { setMsg(await fn()); } catch (e) { setMsg(e.message); } load(); };
+  const addRecipients = () => act(async () => { const r = await api('/warmup/recipients', { method: 'POST', body: { emails: add } }); setAdd(''); return `Added ${r.added} recipients.` + (r.invalid.length ? ` Not valid: ${r.invalid.join(', ')}.` : ''); });
+  return (<>
+    {msg && <p className="note">{msg}</p>}
+    <p className="muted intro">Misender sends short, natural emails from each mailbox you switch on to the addresses below. They go out at different times of the day with random gaps, and the daily number starts small and grows. Open those inboxes now and then, mark the messages Not spam and reply to a few.</p>
+    <section className="panel"><h3>Mailboxes</h3>
+      {!d.accounts.length && <p className="muted">Add a mailbox first, under Mailboxes.</p>}
+      {d.accounts.map(a => <div className="line" key={a.id}>
+        <div><b>{a.email}</b>
+          <div className="muted">{a.warm_on ? `Day ${a.day}: ${a.sentToday} of ${a.target} sent today (daily limit grows to ${a.cap}). ${a.total} sent in total. Next around ${when(a.warm_next)}.` : a.total ? `Stopped. ${a.total} warm-up emails sent so far.` : 'Not warming up yet.'}</div></div>
+        <div className="row"><button className="ghost sm" onClick={() => act(async () => { await api(`/warmup/accounts/${a.id}/send`, { method: 'POST' }); return `Sent a warm-up email from ${a.email}.`; })}>Send one now</button>
+          <button className={'sm' + (a.warm_on ? ' ghost' : '')} onClick={() => api(`/warmup/accounts/${a.id}`, { method: 'PATCH', body: { on: !a.warm_on } }).then(load)}>{a.warm_on ? 'Stop' : 'Start warm-up'}</button></div>
+      </div>)}
+    </section>
+    <section className="panel"><h3>Recipients</h3>
+      <p className="sub">Each mailbox emails these addresses in turn. A mailbox never emails itself.</p>
+      <div className="chips">{d.recipients.map(r => <span className="chip rm" key={r.id}>{r.email}<button aria-label={'Remove ' + r.email} onClick={() => api('/warmup/recipients/' + r.id, { method: 'DELETE' }).then(load)}>×</button></span>)}</div>
+      <label className="field"><span>Add recipients <em>separate with commas or new lines</em></span><textarea rows={2} value={add} onChange={e => setAdd(e.target.value)} /></label>
+      <button onClick={addRecipients} disabled={!add.trim()}>Add recipients</button>
+    </section>
+    <section className="sect"><h3>Recent warm-up emails</h3>
+      {!d.log.length ? <div className="empty"><b>Nothing sent yet</b>Start warm-up on a mailbox above.</div> : <div className="scroll"><table>
+        <thead><tr><th>When</th><th>From</th><th>To</th><th>Subject</th><th>Status</th></tr></thead>
+        <tbody>{d.log.map((l, i) => <tr key={i}><td>{when(l.sent_at)}</td><td>{l.from_email}</td><td>{l.to_email}</td><td>{l.subject}</td>
+          <td><span className={'badge ' + (l.status === 'sent' ? 'running' : 'bounced')}>{l.status === 'sent' ? 'Sent' : 'Failed'}</span>{l.error && <div className="muted">{l.error}</div>}</td></tr>)}</tbody></table></div>}
+    </section>
   </>);
 }
 
@@ -325,7 +388,7 @@ function Inbox() {
   </>);
 }
 
-const SUB = { Campaigns: 'Create, schedule and track your email campaigns.', Pipeline: 'Every lead across all campaigns.', Mailboxes: 'The inboxes Misender sends from.', Inbox: 'Replies from your leads.' };
+const SUB = { Campaigns: 'Create, schedule and track your email campaigns.', Pipeline: 'Every lead across all campaigns.', Mailboxes: 'The inboxes Misender sends from, with their signature and bounce score.', 'Warm-up': 'Build a good sending reputation for new mailboxes.', Inbox: 'Replies from your leads.' };
 export default function App() {
   const [me, setMe] = useState(null);
   const [tab, setTab] = useState('Campaigns');
@@ -339,7 +402,7 @@ export default function App() {
   useEffect(() => { loadMe(); const f = () => setMe(m => m && { ...m, user: null }); window.addEventListener('unauth', f); return () => window.removeEventListener('unauth', f); }, []);
   if (!me) return <p className="empty">Loading…</p>;
   if (!me.user) return <Login setup={me.setup} done={loadMe} />;
-  const T = { Campaigns: <Campaigns />, Pipeline: <Pipeline />, Mailboxes: <Mailboxes />, Inbox: <Inbox /> };
+  const T = { Campaigns: <Campaigns />, Pipeline: <Pipeline />, Mailboxes: <Mailboxes />, 'Warm-up': <Warmup />, Inbox: <Inbox /> };
   return (<div className="shell">
     <aside className="side">
       <Brand />

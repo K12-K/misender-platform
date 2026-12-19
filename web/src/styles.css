@@ -114,3 +114,7 @@ iframe.mail{width:100%;height:150px;border:1px solid var(--line);border-radius:8
   .auth{grid-template-columns:1fr}.auth-art{display:none}.auth-mobile-brand{display:block;margin-bottom:18px}.auth-mobile-brand .brand{padding:0}
 }
 @media(max-width:640px){.path{grid-template-columns:1fr}.grid3{grid-template-columns:1fr}.camp,.card{flex-direction:column;align-items:stretch}.camp-prog{text-align:left}}
+.intro{max-width:72ch;margin:0 0 16px}
+.chip.rm{display:inline-flex;align-items:center;gap:6px;padding-right:4px}.chip.rm button{background:none;border:0;color:var(--brand);padding:0 6px;font-size:1.05rem;line-height:1;border-radius:99px}
+.chip.rm button:hover{background:#dde2fd}
+.sig{margin-top:14px;padding-top:14px;border-top:1px solid var(--line2)}.sig textarea{font-family:ui-monospace,Menlo,monospace;font-size:.85rem;margin-bottom:10px}.sig .row{margin-bottom:8px}

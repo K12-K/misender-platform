@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import * as XLSX from 'xlsx';
 import { all, one, run, insert } from './db.js';
 import * as S from './services.js';
+import * as W from './warmup.js';
 import { readSheet, importLeads } from './sheet.js';
 const app = express();
 // app.use(cors(), express.json());
@@ -79,6 +80,11 @@ app.post('/api/auth/logout', (q, s) => {
   );
   s.json({ ok: 1 });
 });
+app.get('/api/img/:token', h(async (q, s) => {  // signature images are public so they show in previews and in email clients
+  const im = await one('SELECT mime,data FROM account_images WHERE token=?', q.params.token);
+  if (!im) return s.status(404).end();
+  s.set({ 'Content-Type': im.mime, 'Cache-Control': 'public, max-age=86400' }).send(im.data);
+}));
 app.use('/api', (q, s, next) => session(q).then(u => u ? next() : s.status(401).json({ error: 'Please sign in.' })).catch(next));
 
 async function summary(c) {
@@ -99,12 +105,9 @@ app.post('/api/parse', raw, h((q, s) => { const { headers, rows } = readSheet(q.
 app.get('/api/campaigns', h(async (q, s) => s.json(await Promise.all((await all('SELECT * FROM campaigns ORDER BY id DESC')).map(summary)))));
 app.post('/api/campaigns', h(async (q, s) => { const b = q.body;
   if (!b.name || !b.steps?.length || !b.account_ids?.length) throw new Error('A name, at least one email and one inbox are required.');
-  const sig = (b.signature || '').trim(), delays = (b.delays || []).map(Number).filter(x => x > 0 && x <= 600).slice(0, 3);
-  if (sig) await run('INSERT INTO signatures(body) VALUES(?) ON CONFLICT(body) DO UPDATE SET last_used_at=now()', sig);
-  s.json({ id: await insert('INSERT INTO campaigns(name,steps,account_ids,start_at,send_from,send_to,signature,delays) VALUES(?,?,?,?,?,?,?,?)',
-    b.name, JSON.stringify(b.steps.slice(0, 10)), JSON.stringify(b.account_ids), b.start_at || null, +b.send_from || 9, +b.send_to || 18, sig || null, JSON.stringify(delays.length ? delays : [20])) }); }));
-app.get('/api/signatures', h(async (q, s) => s.json(await all('SELECT * FROM signatures ORDER BY last_used_at DESC'))));
-app.delete('/api/signatures/:id', h(async (q, s) => { await run('DELETE FROM signatures WHERE id=?', q.params.id); s.json({ ok: 1 }); }));
+  const delays = (b.delays || []).map(Number).filter(x => x > 0 && x <= 600).slice(0, 3);
+  s.json({ id: await insert('INSERT INTO campaigns(name,steps,account_ids,start_at,send_from,send_to,delays) VALUES(?,?,?,?,?,?,?)',
+    b.name, JSON.stringify(b.steps.slice(0, 10)), JSON.stringify(b.account_ids), b.start_at || null, +b.send_from || 9, +b.send_to || 18, JSON.stringify(delays.length ? delays : [20])) }); }));
 app.get('/api/poll-status', h((q, s) => s.json(S.pollState)));
 app.post('/api/poll', h(async (q, s) => s.json(await S.pollMail())));
 app.patch('/api/campaigns/:id', h(async (q, s) => { await run('UPDATE campaigns SET active=? WHERE id=?', q.body.active ? 1 : 0, q.params.id); s.json({ ok: 1 }); }));
@@ -144,7 +147,8 @@ app.get('/api/campaigns/:id/preview', h(async (q, s) => {  // what a rerun would
   const willSend = (await one(`SELECT COUNT(*) n FROM leads WHERE campaign_id=? AND status NOT IN ${EXCL}`, c.id)).n;
   const excluded = (await one(`SELECT COUNT(*) n FROM leads WHERE campaign_id=? AND status IN ${EXCL}`, c.id)).n;
   const lead = await one(`SELECT * FROM leads WHERE campaign_id=? AND status NOT IN ${EXCL} ORDER BY row_no LIMIT 1`, c.id);
-  const mails = lead ? steps.map((st, i) => ({ delay_days: st.delay_days, subject: i ? null : S.fill(st.subject, lead).out, html: S.withSig(S.toHtml(S.fill(st.body, lead).out), c.signature) })) : [];
+  const firstAcc = await one('SELECT signature FROM accounts WHERE id=?', JSON.parse(c.account_ids || '[]')[0] ?? 0);
+  const mails = lead ? steps.map((st, i) => ({ delay_days: st.delay_days, subject: i ? null : S.fill(st.subject, lead).out, html: (S.toHtml(S.fill(st.body, lead).out) + S.sigHtml(firstAcc)).replace(/cid:sig-([a-f0-9]+)/g, '/api/img/$1') })) : [];
   const boxes = [];
   for (const i of JSON.parse(c.account_ids || '[]')) { const a = await one('SELECT email FROM accounts WHERE id=?', i); if (a) boxes.push(a.email); }
   s.json({ willSend, excluded, sample: lead && { name: lead.name, email: lead.email }, mails, boxes });
@@ -178,17 +182,62 @@ app.get('/api/leads', h(async (q, s) => s.json(q.query.status
   : await all('SELECT * FROM leads ORDER BY id DESC LIMIT 500'))));
 app.patch('/api/leads/:id', h(async (q, s) => { await run('UPDATE leads SET status=?,next_send_at=NULL WHERE id=?', q.body.status, q.params.id); s.json({ ok: 1 }); }));
 app.get('/api/inbox', h(async (q, s) => s.json(await all('SELECT r.*,l.name FROM replies r JOIN leads l ON l.id=r.lead_id ORDER BY r.id DESC LIMIT 200'))));
-app.get('/api/accounts', h(async (q, s) => s.json(await all(`SELECT id,label,email,smtp_host,smtp_port,imap_host,daily_limit,active,
+app.get('/api/accounts', h(async (q, s) => s.json(await all(`SELECT id,label,email,smtp_host,smtp_port,imap_host,daily_limit,active,signature,warm_on,
   (SELECT COUNT(*) FROM leads WHERE account_id=a.id AND last_sent_at::date=CURRENT_DATE) sent_today,
-  (SELECT COUNT(*) FROM leads WHERE account_id=a.id AND status='bounced') bounced FROM accounts a ORDER BY id`))));
+  (SELECT COUNT(*) FROM leads WHERE account_id=a.id AND status='bounced') bounced,
+  (SELECT COUNT(DISTINCT lead_id) FROM sends WHERE account_id=a.id AND status='sent') sent_total FROM accounts a ORDER BY id`))));
 app.post('/api/accounts', h(async (q, s) => { const b = q.body;
   if ((await one('SELECT COUNT(*) c FROM accounts')).c >= 10) throw new Error('Limit is 10 mailboxes.');
   s.json({ id: await insert('INSERT INTO accounts(label,email,pass,smtp_host,smtp_port,imap_host,daily_limit) VALUES(?,?,?,?,?,?,?)', b.label || b.email, b.email, b.pass, b.smtp_host, +b.smtp_port || 465, b.imap_host, +b.daily_limit || 30) }); }));
-app.patch('/api/accounts/:id', h(async (q, s) => { await run('UPDATE accounts SET active=? WHERE id=?', q.body.active ? 1 : 0, q.params.id); s.json({ ok: 1 }); }));
+app.patch('/api/accounts/:id', h(async (q, s) => {
+  if ('active' in q.body) await run('UPDATE accounts SET active=? WHERE id=?', q.body.active ? 1 : 0, q.params.id);
+  if ('signature' in q.body) await run('UPDATE accounts SET signature=? WHERE id=?', String(q.body.signature || '').trim() || null, q.params.id);
+  s.json({ ok: 1 }); }));
 app.delete('/api/accounts/:id', h(async (q, s) => { await run('DELETE FROM accounts WHERE id=?', q.params.id); s.json({ ok: 1 }); }));
 app.post('/api/accounts/:id/test', h(async (q, s) => { await S.testAccount(await one('SELECT * FROM accounts WHERE id=?', q.params.id)); s.json({ ok: 1 }); }));
+
+// ---- Signature images: stored per mailbox, sent as inline attachments
+app.post('/api/accounts/:id/images', express.raw({ type: () => true, limit: '1mb' }), h(async (q, s) => {
+  const mime = (q.headers['content-type'] || '').split(';')[0];
+  if (!/^image\/(png|jpeg|gif|webp)$/.test(mime)) throw new Error('Use a PNG, JPEG, GIF or WebP image.');
+  if (!q.body?.length) throw new Error('The image is empty.');
+  const token = crypto.randomBytes(12).toString('hex');
+  await run('INSERT INTO account_images(account_id,token,mime,data) VALUES(?,?,?,?)', q.params.id, token, mime, q.body);
+  s.json({ token });
+}));
+
+// ---- Warm-up
+const WARM_SEED = ['dharmiksharma10@gmail.com', 'dharmik.contact@gmail.com', 'kiritshah0212@gmail.com', 'technoapps8@gmail.com', 'dharmikflb@gmail.com', 'jyotisharmav8@gmail.com',
+  'kalp.direct@gmail.com', 'kalp12122000@gmail.com', 'kalp.p@outlook.com', 'contact@misecode.com', 'sharmaraj99868@gmail.com'];
+if (!(await one("SELECT 1 x FROM settings WHERE k='warm_seeded'"))) {  // fill the recipient pool once; later removals stay removed
+  for (const e of WARM_SEED) await run('INSERT INTO warm_recipients(email) VALUES(?) ON CONFLICT (email) DO NOTHING', e);
+  await run("INSERT INTO settings(k,v) VALUES('warm_seeded','1')");
+}
+app.get('/api/warmup', h(async (q, s) => {
+  const accounts = [];
+  for (const a of await all('SELECT id,email,active,warm_on,warm_started,warm_next FROM accounts ORDER BY id')) {
+    const p = await W.warmPlan(a);
+    accounts.push({ ...a, day: p.day, cap: p.cap, target: p.target, sentToday: p.sentToday, total: (await one("SELECT COUNT(*) n FROM warm_log WHERE account_id=? AND status='sent'", a.id)).n });
+  }
+  s.json({ accounts, recipients: await all('SELECT id,email FROM warm_recipients ORDER BY id'),
+    log: await all('SELECT w.sent_at,w.to_email,w.subject,w.status,w.error,a.email from_email FROM warm_log w JOIN accounts a ON a.id=w.account_id ORDER BY w.id DESC LIMIT 40') });
+}));
+app.post('/api/warmup/recipients', h(async (q, s) => {
+  const list = [...new Set(String(q.body.emails || '').split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean))];
+  let added = 0;
+  for (const e of list.filter(S.validEmail)) added += await run('INSERT INTO warm_recipients(email) VALUES(?) ON CONFLICT (email) DO NOTHING', e);
+  s.json({ added, invalid: list.filter(e => !S.validEmail(e)) });
+}));
+app.delete('/api/warmup/recipients/:id', h(async (q, s) => { await run('DELETE FROM warm_recipients WHERE id=?', q.params.id); s.json({ ok: 1 }); }));
+app.patch('/api/warmup/accounts/:id', h(async (q, s) => {
+  if (q.body.on) await run("UPDATE accounts SET warm_on=1,warm_started=COALESCE(warm_started,now()),warm_next=now()+(random()*9+1)*interval '1 minute' WHERE id=?", q.params.id);
+  else await run('UPDATE accounts SET warm_on=0 WHERE id=?', q.params.id);
+  s.json({ ok: 1 });
+}));
+app.post('/api/warmup/accounts/:id/send', h(async (q, s) => { await W.warmSendOne(await one('SELECT * FROM accounts WHERE id=?', q.params.id), true); s.json({ ok: 1 }); }));
 
 const safe = f => async () => { try { await f(); } catch (e) { console.error(e.message); } };
 cron.schedule('* * * * *', safe(() => S.sendDue()));   // sends whatever is due, inside each campaign's send window
 cron.schedule('*/5 * * * *', safe(S.pollMail));
+cron.schedule('* * * * *', safe(W.warmTick));       // warm-up emails, spread through the day
 app.listen(process.env.PORT || 4000, () => console.log('Misender API on :' + (process.env.PORT || 4000)));

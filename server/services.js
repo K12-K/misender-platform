@@ -1,4 +1,3 @@
-import dns from 'node:dns/promises';
 import nodemailer from 'nodemailer';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
@@ -22,21 +21,21 @@ export function fill(t, l) {
 // Bodies may contain HTML (<b>, <br>, links). Line breaks become <br>; scripts and event handlers are stripped.
 export const toHtml = t => String(t).replace(/<script[\s\S]*?<\/script>/gi, '').replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, '').replace(/javascript:/gi, '')
   .replace(/(<br\s*\/?>)\r?\n/gi, '$1').replace(/\r?\n/g, '<br>\n');
-export const withSig = (html, sig) => sig?.trim() ? html + '<br><br>' + toHtml(sig) : html;
-const toText = h => h.replace(/<br\s*\/?>\n?/gi, '\n').replace(/<\/p>/gi, '\n\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ');
-
-// ---- Email validator: format, throwaway/system addresses, and a DNS check that the domain can receive mail.
-// It cannot confirm the individual mailbox exists; bounce handling catches those.
-const DISPOSABLE = new Set(['mailinator.com', 'guerrillamail.com', '10minutemail.com', 'tempmail.com', 'yopmail.com', 'trashmail.com']);
-const mx = new Map();
-export async function verifyEmail(e) {
-  if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(e)) return 'invalid format';
-  // const [u, d] = e.toLowerCase().split('@');
-  // if (DISPOSABLE.has(d) || /^(no-?reply|donotreply|postmaster|abuse|mailer-daemon)$/.test(u)) return 'throwaway or system address';
-  // if (!mx.has(d)) mx.set(d, await dns.resolveMx(d).then(r => r.length > 0).catch(() => dns.resolve4(d).then(r => r.length > 0).catch(() => false)));
-  // return mx.get(d) ? null : 'domain cannot receive email';
-  return null
+export const sigHtml = a => a?.signature?.trim() ? '<br><br>' + toHtml(a.signature) : '';
+export async function withSignature(html, a) {  // adds the mailbox's signature; images in it travel as inline attachments
+  const attachments = [];
+  for (const tok of new Set([...(a?.signature || '').matchAll(/cid:sig-([a-f0-9]+)/g)].map(m => m[1]))) {
+    const im = await one('SELECT mime,data FROM account_images WHERE token=?', tok);
+    if (im) attachments.push({ filename: `${tok}.${im.mime.split('/')[1]}`, content: im.data, contentType: im.mime, cid: 'sig-' + tok, contentDisposition: 'inline' });
+  }
+  return { html: html + sigHtml(a), attachments };
 }
+export const mailer = a => smtp(a);
+export const fromOf = a => `${env.FROM_NAME || a.label || ''} <${a.email}>`;
+export const toText = h => h.replace(/<br\s*\/?>\n?/gi, '\n').replace(/<\/p>/gi, '\n\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ');
+
+// ---- The only email check: the address must look like an email (name@domain.tld).
+export const validEmail = e => /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(e);
 
 // ---- Sending: per-inbox daily cap, auto-skip an inbox whose hard-bounce rate passes 8% after 20+ sends.
 const sentToday = async id => (await one('SELECT COUNT(*) c FROM leads WHERE account_id=? AND last_sent_at::date=CURRENT_DATE', id)).c;
@@ -53,17 +52,16 @@ export async function sendDue({ campaignId = null, accountId = null, force = fal
   busy = true;
   try {
     const hr = new Date().getHours();
-    const due = (await all("SELECT l.*,c.steps,c.account_ids,c.send_from,c.send_to,c.runs,c.signature,c.delays FROM leads l JOIN campaigns c ON c.id=l.campaign_id WHERE c.active=1 AND (?::int IS NULL OR c.id=?) AND l.status IN('ready','contacted') AND l.next_send_at<=now() ORDER BY l.next_send_at", campaignId, campaignId))
+    const due = (await all("SELECT l.*,c.steps,c.account_ids,c.send_from,c.send_to,c.runs,c.delays FROM leads l JOIN campaigns c ON c.id=l.campaign_id WHERE c.active=1 AND (?::int IS NULL OR c.id=?) AND l.status IN('ready','contacted') AND l.next_send_at<=now() ORDER BY l.next_send_at", campaignId, campaignId))
       .filter(l => force || (hr >= l.send_from && hr < l.send_to));
     const tx = {}, from = a => `${env.FROM_NAME || a.label || ''} <${a.email}>`;
     let sent = 0;
     for (const l of due) {
       const steps = JSON.parse(l.steps), s = steps[l.step];
       if (!s) { await run("UPDATE leads SET status='done',next_send_at=NULL WHERE id=?", l.id); continue; }
-      const subj = fill(steps[0].subject, l), body = fill(s.body, l), miss = [...subj.missing, ...body.missing];
-      if (miss.length) { await run('UPDATE leads SET status=?,next_send_at=NULL,note=? WHERE id=?', l.step ? 'done' : 'invalid', 'Missing: ' + miss.join(', '), l.id); continue; }
-      const why = await verifyEmail(l.email);  // verify again right before sending
-      if (why) { await run("UPDATE leads SET status='invalid',next_send_at=NULL,note=? WHERE id=?", `${l.email}: ${why}`, l.id); continue; }
+      const subj = fill(steps[0].subject, l), body = fill(s.body, l);
+      if (!validEmail(l.email)) { await run("UPDATE leads SET status='invalid',next_send_at=NULL,note=? WHERE id=?", `Invalid email format: ${l.email}`, l.id); continue; }
+      if (!subj.out.trim() || !body.out.trim()) { await run('UPDATE leads SET status=?,next_send_at=NULL,note=? WHERE id=?', l.step ? 'done' : 'invalid', 'Empty subject or body', l.id); continue; }
       // follow-ups stay on the inbox that sent the first email; new leads rotate across the campaign's inboxes
       let a = null;
       if (l.account_id) a = await acct(l.account_id);
@@ -73,10 +71,10 @@ export async function sendDue({ campaignId = null, accountId = null, force = fal
         a = cands.sort((p, q) => p[1] - q[1])[0]?.[0];
       }
       if (!a || !(await usable(a)) || (accountId && a.id != accountId)) continue;
-      const html = withSig(toHtml(body.out), l.signature);
+      const { html, attachments } = await withSignature(toHtml(body.out), a);
       const log = (status, error) => run('INSERT INTO sends(lead_id,campaign_id,run,account_id,step,status,error) VALUES(?,?,?,?,?,?,?)', l.id, l.campaign_id, l.runs, a.id, l.step, status, error || null);
       try {
-        const info = await (tx[a.id] ||= smtp(a)).sendMail({ from: from(a), to: l.email, subject: (l.step ? 'Re: ' : '') + toText(subj.out).trim(), html, text: toText(html),
+        const info = await (tx[a.id] ||= smtp(a)).sendMail({ from: from(a), to: l.email, subject: (l.step ? 'Re: ' : '') + toText(subj.out).trim(), html, text: toText(html), attachments,
           inReplyTo: l.step ? l.message_id : undefined, references: l.step ? l.message_id : undefined });
         const next = steps[l.step + 1];
         await log('sent');
